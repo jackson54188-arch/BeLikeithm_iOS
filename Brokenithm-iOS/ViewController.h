@@ -29,12 +29,17 @@
     UILabel *openCloseBtn;
     UISwitch *enableAirToggle;
     UISwitch *mirrorScreenToggle;
+    UISwitch *airCheatToggle;
     BOOL airEnabled;
     BOOL autoPopMenu;
     BOOL invertAir;
     BOOL videoLayout;
     int rowMode;
     BOOL swapRows;
+    BOOL airCheat;
+    BOOL airLight;
+    NSTimer *airCheatTimer;
+    int airCheatPhase;
     UIImageView *videoView;
     NSMutableArray *airBands;
     NSMutableArray *sliderColumns;
@@ -44,6 +49,14 @@
     NSNumber *menuHoldDuration;
     UILongPressGestureRecognizer *openCloseHold;
     int touchCount;
+    UIView *settingsView;
+    UIScrollView *settingsScroll;
+    UISwitch *autoPopToggle;
+    UISwitch *invertAirToggle;
+    UISwitch *swapRowsToggle;
+    UISegmentedControl *rowModeSeg;
+    UISlider *menuDurationSlider;
+    UISwitch *airLightToggle;
 }
 @property UIView *airIOView;
 @property UIView *sliderIOView;

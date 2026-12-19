@@ -8,6 +8,7 @@
 
 #import "ViewController.h"
 #import "FunctionButton.h"
+#import <math.h>
 
 @interface ViewController () {
     BOOL pendingHideStatus;
@@ -22,9 +23,16 @@
 - (void)updateRowDivider;
 - (float)mirrorPanelWidth;
 - (float)mirrorPanelHeight;
+- (void)startAirCheat;
+- (void)stopAirCheat;
+- (void)airCheatTick:(NSTimer *)timer;
+- (void)updateAirLight;
+- (UISwitch *)makeSwitchRow:(float *)y sel:(NSString *)selName title:(NSString *)title on:(BOOL)on;
 @end
 
-#define FUNCTION_MENU_HEIGHT 420.0f
+#define FUNCTION_MENU_HEIGHT 480.0f
+#define SETTINGS_PANEL_WIDTH 340.0f
+#define SETTINGS_ROW_HEIGHT 56.0f
 
 // The cabinet touch panel is narrower than the game picture. CHUNITHM draws
 // the はい/いいえ bar on the panel itself, so its outer edges give the exact
@@ -48,7 +56,9 @@
         @"videoLayout": @YES,
         @"rowMode": @1,
         @"swapRows": @NO,
-        @"menuDuration": @1.0
+        @"menuDuration": @1.0,
+        @"airCheat": @NO,
+        @"airLight": @YES
     }];
     funcViewOn = YES;
     openCloseEventOnce = NO;
@@ -176,19 +186,118 @@
             [mirrorScreen addSubview:mirrorScreenToggle];
             offset += 60;
 
+            UIView *airCheatRow;
+            UILabel *airCheatLabel;
+            airCheatRow = [[UIView alloc] initWithFrame:CGRectMake(0, offset, 200, 60)];
+            airCheatRow.backgroundColor = [UIColor blackColor];
+            airCheatRow.layer.borderColor = [UIColor whiteColor].CGColor;
+            airCheatRow.layer.borderWidth = 1.0;
+            [functionBtnView addSubview:airCheatRow];
+            airCheatLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 130, 60)];
+            airCheatLabel.textAlignment = NSTextAlignmentRight;
+            airCheatLabel.textColor = [UIColor whiteColor];
+            airCheatLabel.numberOfLines = 1;
+            airCheatLabel.text = [[NSBundle mainBundle] localizedStringForKey:@"Air Cheat" value:@"Air Cheat" table:nil];
+            [airCheatRow addSubview:airCheatLabel];
+            airCheatToggle = [[UISwitch alloc] initWithFrame:CGRectMake(135, 13, 50, 27)];
+            [airCheatRow addSubview:airCheatToggle];
+            offset += 60;
+
             FunctionButton *moreBtn = [[FunctionButton alloc] initAtY:offset];
             offset += 60;
             moreBtn.name = @"more_setting_button";
-            moreBtn.text = [[NSBundle mainBundle] localizedStringForKey:@"More..." value:@"" table:nil];
+            moreBtn.text = [[NSBundle mainBundle] localizedStringForKey:@"Settings" value:@"More..." table:nil];
             moreBtn.userInteractionEnabled = YES;
-            UITapGestureRecognizer *moreBtnTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(jumpToSetting)];
+            UITapGestureRecognizer *moreBtnTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openSettings)];
             [moreBtn addGestureRecognizer:moreBtnTap];
             [functionBtnView addSubview:moreBtn];
             
             [self loadPrefs];
             [enableAirToggle addTarget:self action:@selector(enableAirChanged) forControlEvents:UIControlEventValueChanged];
             [mirrorScreenToggle addTarget:self action:@selector(mirrorScreenChanged) forControlEvents:UIControlEventValueChanged];
+            [airCheatToggle addTarget:self action:@selector(airCheatChanged) forControlEvents:UIControlEventValueChanged];
         }
+    }
+
+    // In-app settings panel (replaces the jump to iOS Settings.app)
+    {
+        settingsView = [[UIView alloc] initWithFrame:CGRectZero];
+        settingsView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.92];
+        settingsView.layer.borderColor = [UIColor whiteColor].CGColor;
+        settingsView.layer.borderWidth = 1.0;
+        settingsView.hidden = YES;
+        [self.view addSubview:settingsView];
+
+        settingsScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+        [settingsView addSubview:settingsScroll];
+
+        UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, 240, 40)];
+        titleLabel.text = [[NSBundle mainBundle] localizedStringForKey:@"Settings" value:@"Settings" table:nil];
+        titleLabel.textColor = [UIColor whiteColor];
+        titleLabel.font = [UIFont boldSystemFontOfSize:20];
+        [settingsScroll addSubview:titleLabel];
+
+        UIView *closeBorder = [[UIView alloc] initWithFrame:CGRectMake(280, 8, 50, 40)];
+        closeBorder.backgroundColor = [UIColor blackColor];
+        closeBorder.layer.borderColor = [UIColor whiteColor].CGColor;
+        closeBorder.layer.borderWidth = 1.0;
+        closeBorder.layer.cornerRadius = 5;
+        UILabel *closeLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 50, 40)];
+        closeLabel.text = @"✕";
+        closeLabel.textColor = [UIColor whiteColor];
+        closeLabel.textAlignment = NSTextAlignmentCenter;
+        closeLabel.font = [UIFont systemFontOfSize:22];
+        [closeBorder addSubview:closeLabel];
+        UITapGestureRecognizer *closeTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeSettings)];
+        [closeBorder addGestureRecognizer:closeTap];
+        [settingsScroll addSubview:closeBorder];
+
+        float y = 56;
+        autoPopToggle = [self makeSwitchRow:&y sel:@"autoPopChanged" title:@"Auto Pop Menu" on:autoPopMenu];
+        invertAirToggle = [self makeSwitchRow:&y sel:@"invertAirChanged" title:@"Invert Air Input Layout" on:invertAir];
+        swapRowsToggle = [self makeSwitchRow:&y sel:@"swapRowsChanged" title:@"Swap sensor rows" on:swapRows];
+        airLightToggle = [self makeSwitchRow:&y sel:@"airLightChanged" title:@"Air Touch Light" on:airLight];
+
+        // Touch row mode (segmented)
+        UIView *rowModeRow = [[UIView alloc] initWithFrame:CGRectMake(0, y, SETTINGS_PANEL_WIDTH - 16, SETTINGS_ROW_HEIGHT)];
+        rowModeRow.backgroundColor = [UIColor clearColor];
+        [settingsScroll addSubview:rowModeRow];
+        UILabel *rowModeLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 0, 120, SETTINGS_ROW_HEIGHT)];
+        rowModeLabel.text = [[NSBundle mainBundle] localizedStringForKey:@"Touch row mode" value:@"Touch row mode" table:nil];
+        rowModeLabel.textColor = [UIColor whiteColor];
+        rowModeLabel.font = [UIFont systemFontOfSize:13];
+        rowModeLabel.numberOfLines = 2;
+        [rowModeRow addSubview:rowModeLabel];
+        rowModeSeg = [[UISegmentedControl alloc] initWithItems:@[
+            [[NSBundle mainBundle] localizedStringForKey:@"16 zones (original)" value:@"16" table:nil],
+            [[NSBundle mainBundle] localizedStringForKey:@"32 zones (independent rows)" value:@"32" table:nil],
+            [[NSBundle mainBundle] localizedStringForKey:@"32 zones (upper row + primary)" value:@"32+" table:nil]
+        ]];
+        rowModeSeg.frame = CGRectMake(128, 10, SETTINGS_PANEL_WIDTH - 144, 36);
+        rowModeSeg.selectedSegmentIndex = rowMode;
+        [rowModeSeg addTarget:self action:@selector(rowModeChanged) forControlEvents:UIControlEventValueChanged];
+        [rowModeRow addSubview:rowModeSeg];
+        y += SETTINGS_ROW_HEIGHT;
+
+        // Hold duration slider
+        UIView *durationRow = [[UIView alloc] initWithFrame:CGRectMake(0, y, SETTINGS_PANEL_WIDTH - 16, SETTINGS_ROW_HEIGHT)];
+        durationRow.backgroundColor = [UIColor clearColor];
+        [settingsScroll addSubview:durationRow];
+        UILabel *durationLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 0, 100, SETTINGS_ROW_HEIGHT)];
+        durationLabel.text = [[NSBundle mainBundle] localizedStringForKey:@"Hold duration" value:@"Hold duration" table:nil];
+        durationLabel.textColor = [UIColor whiteColor];
+        durationLabel.font = [UIFont systemFontOfSize:13];
+        durationLabel.numberOfLines = 2;
+        [durationRow addSubview:durationLabel];
+        menuDurationSlider = [[UISlider alloc] initWithFrame:CGRectMake(112, 14, SETTINGS_PANEL_WIDTH - 128, 28)];
+        menuDurationSlider.minimumValue = 0.5;
+        menuDurationSlider.maximumValue = 2.0;
+        menuDurationSlider.value = [menuHoldDuration floatValue];
+        [menuDurationSlider addTarget:self action:@selector(menuDurationChanged) forControlEvents:UIControlEventValueChanged];
+        [durationRow addSubview:menuDurationSlider];
+        y += SETTINGS_ROW_HEIGHT;
+
+        settingsScroll.contentSize = CGSizeMake(SETTINGS_PANEL_WIDTH - 16, y + 12);
     }
     
     // led gradient layer
@@ -309,6 +418,40 @@
     // hold duration
     menuHoldDuration = [NSUserDefaults.standardUserDefaults valueForKey:@"menuDuration"];
     openCloseHold.minimumPressDuration = [menuHoldDuration floatValue];
+
+    // air cheat + local lighting
+    airCheat = [NSUserDefaults.standardUserDefaults boolForKey:@"airCheat"];
+    airLight = [NSUserDefaults.standardUserDefaults boolForKey:@"airLight"];
+
+    // in-app settings toggles
+    [autoPopToggle setOn:autoPopMenu animated:NO];
+    [invertAirToggle setOn:invertAir animated:NO];
+    [swapRowsToggle setOn:swapRows animated:NO];
+    [airLightToggle setOn:airLight animated:NO];
+    rowModeSeg.selectedSegmentIndex = rowMode;
+    menuDurationSlider.value = [menuHoldDuration floatValue];
+    [airCheatToggle setOn:airCheat animated:NO];
+
+    if (airCheat) [self startAirCheat]; else [self stopAirCheat];
+    [self updateAirLight];
+}
+
+-(UISwitch *)makeSwitchRow:(float *)y sel:(NSString *)selName title:(NSString *)title on:(BOOL)on {
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, *y, SETTINGS_PANEL_WIDTH - 16, SETTINGS_ROW_HEIGHT)];
+    row.backgroundColor = [UIColor clearColor];
+    [settingsScroll addSubview:row];
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(8, 0, 230, SETTINGS_ROW_HEIGHT)];
+    label.text = [[NSBundle mainBundle] localizedStringForKey:title value:title table:nil];
+    label.textColor = [UIColor whiteColor];
+    label.font = [UIFont systemFontOfSize:14];
+    label.numberOfLines = 2;
+    [row addSubview:label];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(SETTINGS_PANEL_WIDTH - 92, 14, 50, 27)];
+    [sw setOn:on animated:NO];
+    [sw addTarget:self action:NSSelectorFromString(selName) forControlEvents:UIControlEventValueChanged];
+    [row addSubview:sw];
+    *y += SETTINGS_ROW_HEIGHT;
+    return sw;
 }
 
 -(void)updateLed:(NSData*)rgbData {
@@ -461,6 +604,14 @@
     // hide the game; keep them only on the separate portrait panel.
     ledBackground.opacity = (videoLayout && screenWidth > screenHeight) ? 0.0f : 1.0f;
     [self updateRowDivider];
+    [self updateAirLight];
+
+    if (settingsView) {
+        float h = screenHeight * 0.8f;
+        if (h > 620) h = 620;
+        settingsView.frame = CGRectMake(0, screenHeight * 0.1f, SETTINGS_PANEL_WIDTH, h);
+        settingsScroll.frame = settingsView.bounds;
+    }
 }
 
 // Normal (non-mirror) layout: the playable band excludes the air strip.
@@ -521,8 +672,94 @@
         [self sendIoBuf:&buf];
     }
 }
--(void)jumpToSetting {
-    [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString]];
+-(void)openSettings {
+    settingsView.hidden = NO;
+    [self.view bringSubviewToFront:settingsView];
+}
+-(void)closeSettings {
+    settingsView.hidden = YES;
+}
+-(void)autoPopChanged {
+    autoPopMenu = autoPopToggle.on;
+    [NSUserDefaults.standardUserDefaults setBool:autoPopMenu forKey:@"autoPopMenu"];
+}
+-(void)invertAirChanged {
+    invertAir = invertAirToggle.on;
+    [NSUserDefaults.standardUserDefaults setBool:invertAir forKey:@"invertAir"];
+    [self updateAirInverted:invertAir];
+}
+-(void)swapRowsChanged {
+    swapRows = swapRowsToggle.on;
+    [NSUserDefaults.standardUserDefaults setBool:swapRows forKey:@"swapRows"];
+}
+-(void)rowModeChanged {
+    rowMode = (int)rowModeSeg.selectedSegmentIndex;
+    [NSUserDefaults.standardUserDefaults setInteger:rowMode forKey:@"rowMode"];
+    [self updateRowDivider];
+}
+-(void)menuDurationChanged {
+    menuHoldDuration = @(menuDurationSlider.value);
+    [NSUserDefaults.standardUserDefaults setFloat:menuDurationSlider.value forKey:@"menuDuration"];
+    openCloseHold.minimumPressDuration = menuDurationSlider.value;
+}
+-(void)airLightChanged {
+    airLight = airLightToggle.on;
+    [NSUserDefaults.standardUserDefaults setBool:airLight forKey:@"airLight"];
+    [self updateAirLight];
+}
+-(void)airCheatChanged {
+    airCheat = airCheatToggle.on;
+    [NSUserDefaults.standardUserDefaults setBool:airCheat forKey:@"airCheat"];
+    if (airCheat) [self startAirCheat]; else [self stopAirCheat];
+    [self updateAirLight];
+}
+-(void)startAirCheat {
+    [self stopAirCheat];
+    airCheatPhase = 0;
+    airCheatTimer = [NSTimer scheduledTimerWithTimeInterval:0.01 target:self
+                                                   selector:@selector(airCheatTick:)
+                                                   userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:airCheatTimer forMode:UITrackingRunLoopMode];
+}
+-(void)stopAirCheat {
+    if (airCheatTimer) {
+        [airCheatTimer invalidate];
+        airCheatTimer = nil;
+    }
+}
+-(void)airCheatTick:(NSTimer *)timer {
+    if (!airCheat) { [self stopAirCheat]; return; }
+    int p = airCheatPhase % 11;
+    int idx = (p <= 5) ? p : (10 - p);
+    airCheatPhase++;
+    if (airCheatPhase > 1000000) airCheatPhase = 0;
+
+    uint8_t airIdx[] = {4,5,2,3,0,1};
+    struct ioBuf buf = {0};
+    buf.air[airIdx[idx]] = 1;
+    [self sendIoBuf:&buf];
+    [self updateAirLight];
+}
+-(void)updateAirLight {
+    if (!airBands) return;
+    if (!airLight) {
+        for (UIView *band in airBands) band.backgroundColor = [UIColor clearColor];
+        return;
+    }
+    if (!airCheat) {
+        for (UIView *band in airBands) band.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
+        return;
+    }
+    int p = ((airCheatPhase - 1) % 11 + 11) % 11;
+    int current = (p <= 5) ? p : (10 - p);
+    for (int i = 0; i < airBands.count; i++) {
+        float d = fabsf((float)i - (float)current);
+        float intensity = 1.0f - d / 3.0f;
+        if (intensity < 0) intensity = 0;
+        UIColor *c = [UIColor colorWithRed:0.20f*intensity green:0.75f*intensity
+                                      blue:1.0f*intensity alpha:0.15f + 0.55f*intensity];
+        ((UIView *)airBands[i]).backgroundColor = c;
+    }
 }
 
 -(BOOL)prefersStatusBarHidden { return YES; }
@@ -592,7 +829,7 @@
                 inAirRange = inAirRange && point.x >= air.origin.x
                              && point.x < CGRectGetMaxX(air);
             }
-            if (inAirRange) {
+            if (inAirRange && !airCheat) {
                 int idx;
                 if (invertAir) {
                     idx = (CGRectGetMaxY(air) - pointY) / airIOHeight;
@@ -679,6 +916,7 @@
     uint8_t airConf[] = {4, 'A', 'I', 'R', airEnabled};
     NSData *airConfData = [NSData dataWithBytes:airConf length:sizeof(airConf)];
     [server BroadcastData:airConfData];
+    if (airCheat) [self startAirCheat];
 }
 -(void)disconnected {
     if (pendingHideStatus) {
@@ -688,6 +926,7 @@
     [UIView animateWithDuration:0.3 animations:^{
         self->connectStatusView.frame = CGRectMake(self->screenWidth - 200.0, self->screenHeight * 0.1, 200.0, 50.0);
     }];
+    [self stopAirCheat];
     if (autoPopMenu) {
         [self openFunc];
     }
