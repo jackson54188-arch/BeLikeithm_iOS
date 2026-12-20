@@ -716,7 +716,7 @@
 -(void)startAirCheat {
     [self stopAirCheat];
     airCheatPhase = 0;
-    airCheatTimer = [NSTimer scheduledTimerWithTimeInterval:0.01 target:self
+    airCheatTimer = [NSTimer scheduledTimerWithTimeInterval:2.0/11.0 target:self
                                                    selector:@selector(airCheatTick:)
                                                    userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:airCheatTimer forMode:UITrackingRunLoopMode];
@@ -773,6 +773,14 @@
     buf->head[0] = 'I';
     buf->head[1] = 'N';
     buf->head[2] = 'P';
+    // 作弊慢下来后，触摸/菜单发出的 INP 包不能把当前 air 位清成 0。
+    // 统一在这里补上当前正在触发的那一路，保证游戏始终看得到稳定的 air 状态。
+    if (airCheat) {
+        uint8_t airIdx[] = {4,5,2,3,0,1};
+        int p = ((airCheatPhase - 1) % 11 + 11) % 11;
+        int idx = (p <= 5) ? p : (10 - p);
+        buf->air[airIdx[idx]] = 1;
+    }
     NSData* io = [NSData dataWithBytes:buf length:sizeof(*buf)];
     [server BroadcastData:io];
 }
